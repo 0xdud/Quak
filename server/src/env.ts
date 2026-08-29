@@ -1,0 +1,10 @@
+import 'dotenv/config';
+import { cleanEnv, str, port, num } from 'envalid';
+
+export const env = cleanEnv(process.env, {
+  NODE_ENV: str({ choices: ['development', 'test', 'production'], default: 'development' }),
+  PORT: port({ default: 3000 }),
+  DATABASE_URL: str({ desc: 'Postgres connection string, e.g. postgres://user:pass@host:5432/db' }),
+  ANTHROPIC_API_KEY: str({ desc: 'Claude API key used for news classification calls' }),
+  FETCH_INTERVAL_MINUTES: num({ default: 5 }),
+});

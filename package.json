@@ -1,0 +1,30 @@
+{
+  "name": "bvb-news-alerts",
+  "private": true,
+  "version": "0.0.0",
+  "engines": {
+    "node": ">=20.19.4"
+  },
+  "scripts": {
+    "dev": "concurrently -n server,app -c blue,magenta \"pnpm --filter server dev\" \"pnpm --filter app dev\"",
+    "build": "pnpm --filter shared build && pnpm --filter server build",
+    "lint": "eslint app server packages --ext .ts,.tsx",
+    "lint:fix": "eslint app server packages --ext .ts,.tsx --fix",
+    "format": "prettier --write app server packages",
+    "format:check": "prettier --check app server packages",
+    "typecheck": "pnpm --filter shared build && pnpm --filter server typecheck",
+    "db:up": "docker compose up -d db",
+    "db:down": "docker compose down"
+  },
+  "devDependencies": {
+    "@typescript-eslint/eslint-plugin": "^7.18.0",
+    "@typescript-eslint/parser": "^7.18.0",
+    "concurrently": "^8.2.2",
+    "eslint": "^8.57.0",
+    "eslint-config-expo": "^57.0.1",
+    "eslint-config-prettier": "^9.1.0",
+    "prettier": "^3.3.3",
+    "typescript": "^5.5.4"
+  },
+  "packageManager": "pnpm@9.15.9"
+}
