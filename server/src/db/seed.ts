@@ -11,8 +11,11 @@
  * config the pipeline reads and the rows in the database cannot disagree.
  */
 import { Client } from 'pg';
+import { createLogger } from '../adapters/logging';
 import { env } from '../env';
 import { markets } from '../markets';
+
+const logger = createLogger({ name: 'seed' });
 
 async function seed(): Promise<void> {
   const client = new Client({ connectionString: env.DATABASE_URL });
@@ -97,11 +100,13 @@ async function seed(): Promise<void> {
         );
       }
 
-      console.log(
-        `seeded market ${market.id}: macro ticker ${market.macroSymbol}, ${market.issuerSeed.length} issuers, ${
-          market.sources.filter((s) => s.discovered).length
-        }/${market.sources.length} sources discovered`,
-      );
+      logger.info('seeded market', {
+        market: market.id,
+        macroSymbol: market.macroSymbol,
+        issuers: market.issuerSeed.length,
+        sourcesDiscovered: market.sources.filter((s) => s.discovered).length,
+        sourcesTotal: market.sources.length,
+      });
     }
 
     await client.query('COMMIT');
@@ -114,6 +119,6 @@ async function seed(): Promise<void> {
 }
 
 seed().catch((error) => {
-  console.error(error);
+  logger.error('seed failed', { error });
   process.exit(1);
 });

@@ -7,3 +7,6 @@
  */
 export * from './postgres';
 export * from './memory';
+export * from './logging';
+export * from './http';
+export * from './sources';
