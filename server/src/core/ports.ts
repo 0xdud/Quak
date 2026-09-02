@@ -42,7 +42,16 @@ export interface FetchRequest {
 
 export interface FetchResult {
   status: number;
+  /** Decoded as text (see `decode-body.ts`'s charset sniffing) — meaningless for binary content like a PDF; use `bodyBuffer` for that. */
   body: string;
+  /**
+   * Raw response bytes, undecoded. Optional so every existing `Fetcher` test
+   * double isn't forced to populate it — only binary-content consumers
+   * (`PdfEnrichingAdapter`) need it; `HttpFetcher` always sets it for real
+   * fetches.
+   */
+  bodyBuffer?: Buffer;
+  contentType?: string;
   etag?: string;
   lastModified?: string;
   /** True on a 304 — the caller must skip parsing; nothing changed since the last conditional value it sent. */
@@ -96,6 +105,12 @@ export interface ItemRepository {
    * know which market it feeds — the caller does.
    */
   insertNew(items: RawItem[], marketCode: MarketId): Promise<Item[]>;
+  /**
+   * Subset of `urls` not already present in `raw_items` — lets a caller (e.g.
+   * `PdfEnrichingAdapter`) skip expensive per-item work for URLs `insertNew`
+   * would just discard again via `ON CONFLICT (url) DO NOTHING`.
+   */
+  filterUnseenUrls(urls: string[]): Promise<Set<string>>;
   /**
    * True if a title scoring above the similarity threshold was fetched for
    * this market within the last `hours`. Computed in SQL against the

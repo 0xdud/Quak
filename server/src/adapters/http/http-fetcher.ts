@@ -62,11 +62,15 @@ export class HttpFetcher implements Fetcher {
     }
 
     const buffer = Buffer.from(await response.body.arrayBuffer());
-    const body = decodeBody(buffer, firstHeader(responseHeaders['content-type']));
+    const contentType = firstHeader(responseHeaders['content-type']);
+    // Decoded unconditionally, even for binary content (a PDF) — wasted work
+    // in that case, but harmless, since `decodeBody` never throws. Binary
+    // consumers (`PdfEnrichingAdapter`) must use `bodyBuffer`, not this.
+    const body = decodeBody(buffer, contentType);
     const etag = firstHeader(responseHeaders['etag']);
     const lastModified = firstHeader(responseHeaders['last-modified']);
 
-    return { status: statusCode, body, notModified: false, etag, lastModified };
+    return { status: statusCode, body, bodyBuffer: buffer, contentType, notModified: false, etag, lastModified };
   }
 }
 

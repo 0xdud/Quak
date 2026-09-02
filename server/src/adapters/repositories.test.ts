@@ -73,6 +73,9 @@ test('MemoryItemRepository: url dedup, near-duplicate titles, findById', async (
   const dupeUrl = await repo.insertNew([rawItem()], RO);
   assert.equal(dupeUrl.length, 0, 'same URL must not insert twice');
 
+  const unseen = await repo.filterUnseenUrls([rawItem().url, 'https://bursa.ro/other']);
+  assert.deepEqual([...unseen], ['https://bursa.ro/other']);
+
   assert.equal(await repo.hasSimilarTitle(RO, 'Romgaz anunta un nou contract', 24), true);
   assert.equal(await repo.hasSimilarTitle(RO, 'ANRE modifica tariful la gaze', 24), false);
   assert.equal(
