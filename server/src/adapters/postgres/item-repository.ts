@@ -52,6 +52,13 @@ export class PostgresItemRepository implements ItemRepository {
     return inserted;
   }
 
+  async filterUnseenUrls(urls: string[]): Promise<Set<string>> {
+    if (urls.length === 0) return new Set();
+    const { rows } = await this.db.query<{ url: string }>('SELECT url FROM raw_items WHERE url = ANY($1)', [urls]);
+    const seen = new Set(rows.map((row) => row.url));
+    return new Set(urls.filter((url) => !seen.has(url)));
+  }
+
   /**
    * Checked in SQL against the `title_norm` trigram index rather than pulling
    * candidate titles into JS — see the port doc for why a second similarity

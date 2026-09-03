@@ -1,6 +1,8 @@
+import { createLogger } from './adapters/logging';
 import { env } from './env';
 import express from 'express';
 
+const logger = createLogger();
 const app = express();
 
 app.get('/health', (_req, res) => {
@@ -8,5 +10,5 @@ app.get('/health', (_req, res) => {
 });
 
 app.listen(env.PORT, () => {
-  console.log(`server listening on port ${env.PORT} (${env.NODE_ENV})`);
+  logger.info('server listening', { port: env.PORT, env: env.NODE_ENV });
 });

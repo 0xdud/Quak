@@ -21,6 +21,10 @@ export class MemoryItemRepository implements ItemRepository {
     return inserted;
   }
 
+  async filterUnseenUrls(urls: string[]): Promise<Set<string>> {
+    return new Set(urls.filter((url) => !this.byUrl.has(url)));
+  }
+
   async hasSimilarTitle(marketCode: MarketId, title: string, hours: number): Promise<boolean> {
     const cutoff = Date.now() - hours * 60 * 60 * 1000;
     const needle = normalizeTitle(title);

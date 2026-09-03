@@ -5,3 +5,5 @@
  * Imports forbidden: `adapters/`, `markets/`. Enforced by ESLint.
  */
 export * from './ports';
+export * from './errors';
+export * from './services/base-source-adapter';

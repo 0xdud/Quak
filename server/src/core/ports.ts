@@ -30,6 +30,48 @@ export interface SourceAdapter {
   fetch(): Promise<RawItem[]>;
 }
 
+export interface FetchRequest {
+  url: string;
+  /** Opaque label for logging/rate-limit/robots context — usually a `sources.id`, but not required to be one. */
+  sourceId: string;
+  /** Previously seen ETag; sent as `If-None-Match` when present. */
+  etag?: string;
+  /** Previously seen Last-Modified; sent as `If-Modified-Since` when present. */
+  lastModified?: string;
+}
+
+export interface FetchResult {
+  status: number;
+  /** Decoded as text (see `decode-body.ts`'s charset sniffing) — meaningless for binary content like a PDF; use `bodyBuffer` for that. */
+  body: string;
+  /**
+   * Raw response bytes, undecoded. Optional so every existing `Fetcher` test
+   * double isn't forced to populate it — only binary-content consumers
+   * (`PdfEnrichingAdapter`) need it; `HttpFetcher` always sets it for real
+   * fetches.
+   */
+  bodyBuffer?: Buffer;
+  contentType?: string;
+  etag?: string;
+  lastModified?: string;
+  /** True on a 304 — the caller must skip parsing; nothing changed since the last conditional value it sent. */
+  notModified: boolean;
+}
+
+/**
+ * A single HTTP fetch, decorated with the politeness concerns real scraping
+ * needs: robots.txt, per-domain rate limiting, conditional requests, retry.
+ * Each concern is its own `Fetcher` wrapping another one (Decorator), so
+ * `new RetryingFetcher(new RateLimitedFetcher(new ConditionalFetcher(new RobotsAwareFetcher(new HttpFetcher()))))`
+ * composes them without any of them knowing the others exist. (`ConditionalFetcher`
+ * is easy to drop from that line by mistake — without it, a second fetch of
+ * unchanged content only comes back as a 304 if the caller manually re-sends
+ * the ETag it got last time; with it, the caller never has to.)
+ */
+export interface Fetcher {
+  fetch(request: FetchRequest): Promise<FetchResult>;
+}
+
 /**
  * Text -> vectors, for cluster centroids.
  *
@@ -63,6 +105,12 @@ export interface ItemRepository {
    * know which market it feeds — the caller does.
    */
   insertNew(items: RawItem[], marketCode: MarketId): Promise<Item[]>;
+  /**
+   * Subset of `urls` not already present in `raw_items` — lets a caller (e.g.
+   * `PdfEnrichingAdapter`) skip expensive per-item work for URLs `insertNew`
+   * would just discard again via `ON CONFLICT (url) DO NOTHING`.
+   */
+  filterUnseenUrls(urls: string[]): Promise<Set<string>>;
   /**
    * True if a title scoring above the similarity threshold was fetched for
    * this market within the last `hours`. Computed in SQL against the
@@ -155,4 +203,26 @@ export interface DeliveryRepository {
 /** Wall-clock time, injected so quiet-hours logic stays testable. */
 export interface Clock {
   now(): Date;
+}
+
+export type LogContext = Record<string, unknown>;
+
+/**
+ * Structured logging, ported to a port so `core/` services can log without
+ * depending on pino directly. Correlation IDs (market, source, task) aren't a
+ * separate mechanism — `child()` binds them once per pipeline run and every
+ * line logged through the child carries them automatically, same as pino's
+ * own `.child()`.
+ *
+ * @example
+ * const taskLog = logger.child({ market: 'RO', source: 'bursa', taskId: randomUUID() });
+ * taskLog.info('fetch started');   // includes market/source/taskId
+ * taskLog.error('fetch failed', { error });
+ */
+export interface Logger {
+  child(context: LogContext): Logger;
+  debug(message: string, context?: LogContext): void;
+  info(message: string, context?: LogContext): void;
+  warn(message: string, context?: LogContext): void;
+  error(message: string, context?: LogContext): void;
 }

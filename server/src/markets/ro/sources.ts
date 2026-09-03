@@ -2,49 +2,97 @@ import type { SourceConfig } from '@bvb/shared';
 
 /**
  * The RO source list, ported from `bvb-plan-simple.md`'s `sources.json`.
- * Only `bursa` is confirmed live (curled and read); everything else is a
- * named target from the plan whose endpoint hasn't been found yet — finding
- * one is T1.3 (RSS adapter) or T1.9/T1.10 (government/EU sources), not this
- * task. Seeding deliberately only picks up `discovered: true` entries, so a
- * planned source can sit here as documentation without risking a fetch
- * against a URL nobody has verified.
+ * `bursa-titluri`/`bursa-capital`/`zf-burse`/`zf-companii`/`zf-banci`/`profit`/
+ * `economica` are confirmed live — curled and actually parsed end to end
+ * through `RssSourceAdapter` (2026-08-30). Everything else is a named target
+ * from the plan whose endpoint hasn't been found yet — finding one is
+ * T1.9/T1.10 (government/EU sources), not this task. Seeding deliberately
+ * only picks up `discovered: true` entries, so a planned source can sit here
+ * as documentation without risking a fetch against a URL nobody has verified.
  */
 export const roSources: SourceConfig[] = [
   {
-    id: 'bursa',
-    name: 'Bursa',
+    id: 'bursa-titluri',
+    name: 'Bursa — titlurile zilei',
     type: 'rss',
-    url: 'https://www.bursa.ro/rss',
+    url: 'https://www.bursa.ro/titluri-bursa.xml',
+    region: 'RO',
+    discovered: true,
+  },
+  {
+    id: 'bursa-capital',
+    name: 'Bursa — piata de capital',
+    type: 'rss',
+    url: 'https://www.bursa.ro/piata-capital-bursa.xml',
     region: 'RO',
     discovered: true,
   },
   {
     id: 'zf-burse',
     name: 'Ziarul Financiar — burse & fonduri mutuale',
+    type: 'rss',
+    url: 'https://www.zf.ro/rss/burse-fonduri-mutuale',
     region: 'RO',
-    discovered: false,
-    note: 'Feed URL from an older public list; not curled since — verify before trusting it.',
+    discovered: true,
   },
   {
     id: 'zf-companii',
     name: 'Ziarul Financiar — companii',
+    type: 'rss',
+    url: 'https://www.zf.ro/rss/companii',
     region: 'RO',
-    discovered: false,
-    note: 'Feed URL from an older public list; not curled since — verify before trusting it.',
+    discovered: true,
   },
   {
     id: 'zf-banci',
     name: 'Ziarul Financiar — banci si asigurari',
+    type: 'rss',
+    url: 'https://www.zf.ro/rss/banci-si-asigurari',
     region: 'RO',
-    discovered: false,
-    note: 'Feed URL from an older public list; not curled since — verify before trusting it.',
+    discovered: true,
+  },
+  {
+    id: 'profit',
+    name: 'Profit.ro',
+    type: 'rss',
+    url: 'https://www.profit.ro/rss',
+    region: 'RO',
+    discovered: true,
+  },
+  {
+    id: 'economica',
+    name: 'Economica.net',
+    type: 'rss',
+    url: 'https://www.economica.net/rss',
+    region: 'RO',
+    discovered: true,
   },
   {
     id: 'bvb-reports',
-    name: 'BVB current reports',
+    name: 'BVB current reports (rapoarte si informari, toate emitentii)',
+    type: 'html',
+    url: 'https://bvb.ro/FinancialInstruments/SelectedData/CurrentReports',
     region: 'RO',
-    discovered: false,
-    note: 'HTML scrape target, no RSS. Needs the page structure (T1.4) before a selector can be written.',
+    discovered: true,
+    /**
+     * JSON-encoded `BvbReportsSelectors` (see html-source-adapter.ts) — the
+     * `sources` table has one `selector` text column, so a multi-field
+     * selector set is serialized into it rather than needing a schema
+     * change for a source shape that, so far, only BVB has.
+     *
+     * The page defaults to "Toate" (all segments) with no type filter, so
+     * this one URL already covers every issuer's disclosures, not just one
+     * company's — no per-issuer polling needed. Confirmed live 2026-09-02.
+     */
+    selector: JSON.stringify({
+      row: '#gvv tbody tr',
+      symbol: 'td:nth-child(1) a',
+      company: 'td:nth-child(2)',
+      description: 'td:nth-child(3)',
+      date: 'td:nth-child(4)',
+      docType: 'td:nth-child(5)',
+      links: 'td:nth-child(6) a.aLinks',
+    }),
   },
   {
     id: 'bnr',
