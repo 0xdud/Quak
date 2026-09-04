@@ -52,6 +52,14 @@ export class PostgresItemRepository implements ItemRepository {
     return inserted;
   }
 
+  async purgeStaleBodies(hours: number): Promise<number> {
+    const { rowCount } = await this.db.query(
+      `UPDATE raw_items SET body = '' WHERE body <> '' AND fetched_at < now() - make_interval(hours => $1)`,
+      [hours],
+    );
+    return rowCount ?? 0;
+  }
+
   async filterUnseenUrls(urls: string[]): Promise<Set<string>> {
     if (urls.length === 0) return new Set();
     const { rows } = await this.db.query<{ url: string }>('SELECT url FROM raw_items WHERE url = ANY($1)', [urls]);

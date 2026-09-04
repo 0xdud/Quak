@@ -6,13 +6,13 @@
  * `no-restricted-imports` rule enforces that.
  */
 import type {
-  Classification,
-  Cluster,
+  ClusterAnalysisInput,
   ClusterClassificationResult,
   ClusterRecord,
   ClusterTag,
   Delivery,
   DeliveryChannel,
+  EntityMatch,
   Issuer,
   Item,
   MarketConfig,
@@ -20,6 +20,9 @@ import type {
   PushMessage,
   PushReceipt,
   RawItem,
+  ReviewQueueEntry,
+  ReviewReason,
+  SourcePriority,
   User,
   WatchlistEntry,
 } from '@bvb/shared';
@@ -84,17 +87,48 @@ export interface Embedder {
 }
 
 /**
- * Relevance, entity resolution, categorization and summarization in one call.
- *
- * v1 passes a single-item cluster; the signature is already cluster-shaped so
- * real clustering does not change `core/`.
+ * T4.1: relevance, entity resolution (sector-inferred exposure the alias
+ * resolver can't reach), categorization, and synthesis-not-summarization —
+ * one call per cluster, never per article. `AnthropicAnalyst` (Haiku) is the
+ * only implementation; the port exists so swapping models is an `adapters/`
+ * change only.
  */
-export interface Classifier {
-  classify(cluster: Cluster, market: MarketConfig): Promise<Classification>;
+export interface ClusterAnalyst {
+  analyze(input: ClusterAnalysisInput, market: MarketConfig): Promise<ClusterClassificationResult>;
 }
 
 export interface PushGateway {
   send(msgs: PushMessage[]): Promise<PushReceipt[]>;
+}
+
+/**
+ * Finds which known issuers a piece of text actually names. Strategy port —
+ * `AliasMatchResolver` (word-boundary alias matching) is today's only
+ * implementation, but nothing here assumes that's the only way to do it; an
+ * embedding-based resolver could implement this same interface later.
+ */
+export interface EntityResolver {
+  resolve(text: string, issuers: Issuer[]): EntityMatch[];
+}
+
+/**
+ * T2.4's review queue — quarantined entity-resolution candidates awaiting a
+ * human's confirm/reject. `confirm` is also the "feed corrections back into
+ * the alias list" half of T2.4 in spirit: a caller acting on a confirmation
+ * is expected to pair it with `IssuerRepository.addAlias` when the matched
+ * text is a genuinely new, reusable phrasing worth remembering.
+ */
+export interface ReviewQueueRepository {
+  enqueue(input: {
+    itemId: string;
+    marketCode: MarketId;
+    candidates: EntityMatch[];
+    reason: ReviewReason;
+  }): Promise<ReviewQueueEntry>;
+  /** `status = 'pending'`, oldest first. */
+  listPending(limit: number): Promise<ReviewQueueEntry[]>;
+  confirm(id: string, confirmedSymbols: string[]): Promise<void>;
+  reject(id: string): Promise<void>;
 }
 
 /** Persistence for the ingestion side of the loop. */
@@ -120,6 +154,15 @@ export interface ItemRepository {
    */
   hasSimilarTitle(marketCode: MarketId, title: string, hours: number): Promise<boolean>;
   findById(id: string): Promise<Item | null>;
+  /**
+   * T1.7's retention rule: `body` is processing input, not stored content.
+   * By the time an item is older than `hours`, clustering has already run on
+   * it (it happens once, right after insert) — nothing reads `body` again
+   * after that, so it's blanked rather than kept indefinitely. Returns the
+   * number of rows purged, idempotent to call again (already-purged rows are
+   * simply skipped).
+   */
+  purgeStaleBodies(hours: number): Promise<number>;
 }
 
 /** Issuer lookup and search — read-heavy, issuers themselves are seeded, not written by the pipeline. */
@@ -129,6 +172,13 @@ export interface IssuerRepository {
   listByMarket(marketCode: MarketId): Promise<Issuer[]>;
   /** Trigram search on the accent-folded name, for the app's issuer search box. */
   search(marketCode: MarketId, query: string, limit: number): Promise<Issuer[]>;
+  /**
+   * T2.4's "feed corrections back into the alias list" — appends a
+   * reviewer-confirmed phrasing so the next mention of it resolves at
+   * `aliasExact` confidence instead of needing review again. A no-op if the
+   * issuer already has this alias (case/diacritic-insensitive).
+   */
+  addAlias(symbol: string, alias: string): Promise<void>;
 }
 
 /**
@@ -140,10 +190,56 @@ export interface IssuerRepository {
  * interface.
  */
 export interface ClusterRepository {
-  createForItem(item: Item, marketCode: MarketId): Promise<ClusterRecord>;
+  /** Starts a new single-item cluster, embedding included — this is the only way an embedding enters `clusters`. */
+  createForItem(item: Item, marketCode: MarketId, embedding: number[], sourcePriority: SourcePriority): Promise<ClusterRecord>;
+  /**
+   * Cosine-nearest cluster to `embedding` within `windowHours`, if any
+   * scores at or above `threshold` — the core lookup T3.2's clustering
+   * service runs before deciding whether an item is a new story or belongs
+   * to one already seen.
+   */
+  findSimilarCluster(
+    embedding: number[],
+    marketCode: MarketId,
+    windowHours: number,
+    threshold: number,
+  ): Promise<{ cluster: ClusterRecord; similarity: number } | null>;
+  /**
+   * Adds an item to an existing cluster: increments `item_count`, bumps
+   * `last_seen_at`, and — T3.3's canonicalization — promotes this item to
+   * representative (new title, new representative_item_id, and `embedding`
+   * refreshed to this item's, so the cluster's stored vector keeps tracking
+   * its representative rather than going stale as the story evolves) if and
+   * only if `sourcePriority` is `'official'` and the cluster's current
+   * representative is `'press'`. Never demotes an official representative
+   * back to press coverage that arrives afterward.
+   */
+  /**
+   * Returns the cluster *after* whatever this call changed — a caller that
+   * held onto the `ClusterRecord` from `findSimilarCluster` has a stale
+   * snapshot from before this ran, not just possibly-stale metadata: a
+   * promotion changes `representativeItemId`/`title` right here, and there
+   * is no other way to observe that without a second round trip.
+   */
+  addItemToCluster(
+    clusterId: string,
+    item: Item,
+    embedding: number[],
+    similarity: number,
+    sourcePriority: SourcePriority,
+  ): Promise<ClusterRecord>;
   findById(id: string): Promise<ClusterRecord | null>;
-  /** `status = 'new'`, oldest first — what the classification stage pulls from. */
-  findPendingClassification(limit: number): Promise<ClusterRecord[]>;
+  /**
+   * `status = 'new'`, oldest first, restricted to clusters at least
+   * `settleMinutes` old — what the classification stage pulls from. The
+   * settle window exists so a cluster is classified once other sources have
+   * had a chance to attach, not the instant its first item lands; without
+   * it, most clusters would be classified off a single source and the
+   * synthesis T4.1 is built around would rarely have more than one input.
+   */
+  findPendingClassification(limit: number, settleMinutes: number): Promise<ClusterRecord[]>;
+  /** Every item attached to this cluster — what the analyst synthesizes across, not just the representative's. */
+  itemsForCluster(clusterId: string): Promise<Item[]>;
   /**
    * Writes the classifier's output and every `cluster_tags` row it implies in
    * one transaction — a cluster marked `classified` with no tags, or tags with
@@ -153,6 +249,16 @@ export interface ClusterRepository {
   /** `tickers: []` came back — cluster is kept, not deleted, so re-arrival from a second outlet doesn't re-hit the classifier. */
   markDropped(clusterId: string, reason: string): Promise<void>;
   tagsForCluster(clusterId: string): Promise<ClusterTag[]>;
+  /**
+   * The entity resolver's own accepted matches for this cluster — distinct
+   * from `cluster_tags`, which is the classifier's (T4.1) output and needs
+   * fields this resolver never produces (category, impact). Upserts: a
+   * cluster resolved again (e.g. after its representative is promoted)
+   * overwrites the previous confidence/matchedAlias per symbol rather than
+   * duplicating rows.
+   */
+  recordEntityMatches(clusterId: string, matches: EntityMatch[]): Promise<void>;
+  entitiesForCluster(clusterId: string): Promise<EntityMatch[]>;
 }
 
 /** Users, their watchlist, and the read path alert evaluation needs. */

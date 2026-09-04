@@ -25,6 +25,17 @@ export class MemoryItemRepository implements ItemRepository {
     return new Set(urls.filter((url) => !this.byUrl.has(url)));
   }
 
+  async purgeStaleBodies(hours: number): Promise<number> {
+    const cutoff = Date.now() - hours * 60 * 60 * 1000;
+    let purged = 0;
+    for (const item of this.byUrl.values()) {
+      if (item.body === '' || item.fetchedAt.getTime() >= cutoff) continue;
+      item.body = '';
+      purged++;
+    }
+    return purged;
+  }
+
   async hasSimilarTitle(marketCode: MarketId, title: string, hours: number): Promise<boolean> {
     const cutoff = Date.now() - hours * 60 * 60 * 1000;
     const needle = normalizeTitle(title);

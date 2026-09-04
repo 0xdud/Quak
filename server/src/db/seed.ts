@@ -58,16 +58,28 @@ async function seed(): Promise<void> {
 
       for (const issuer of market.issuerSeed) {
         await client.query(
-          `INSERT INTO issuers (symbol, market_code, name, sector, state_controlled, is_macro, active)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
+          `INSERT INTO issuers (symbol, market_code, name, sector, state_controlled, is_macro, active, isin, aliases)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
            ON CONFLICT (symbol) DO UPDATE SET
              market_code = EXCLUDED.market_code,
              name = EXCLUDED.name,
              sector = EXCLUDED.sector,
              state_controlled = EXCLUDED.state_controlled,
              is_macro = EXCLUDED.is_macro,
-             active = EXCLUDED.active`,
-          [issuer.symbol, issuer.market, issuer.name, issuer.sector, issuer.stateControlled, issuer.isMacro, issuer.active],
+             active = EXCLUDED.active,
+             isin = EXCLUDED.isin,
+             aliases = EXCLUDED.aliases`,
+          [
+            issuer.symbol,
+            issuer.market,
+            issuer.name,
+            issuer.sector,
+            issuer.stateControlled,
+            issuer.isMacro,
+            issuer.active,
+            issuer.isin,
+            issuer.aliases,
+          ],
         );
       }
 

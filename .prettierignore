@@ -1,0 +1,8 @@
+node_modules
+dist
+build
+.expo
+pnpm-lock.yaml
+
+# planning docs at repo root are hand-formatted, not source
+*.md

@@ -19,11 +19,17 @@
     "typecheck": "tsc -p tsconfig.migrations.json"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.123.0",
     "@bvb/shared": "workspace:*",
+    "@mozilla/readability": "^0.6.0",
+    "@xenova/transformers": "^2.17.2",
+    "bullmq": "^6.3.4",
     "cheerio": "^1.2.0",
     "dotenv": "^16.4.5",
     "envalid": "^8.0.0",
     "express": "^4.19.2",
+    "ioredis": "^6.0.0",
+    "jsdom": "^25.0.1",
     "pdf-parse": "^1.1.4",
     "pg": "^8.12.0",
     "pino": "^10.3.1",
@@ -34,6 +40,7 @@
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^20.14.15",
     "@types/pdf-parse": "^1.1.5",
     "@types/pg": "^8.11.6",

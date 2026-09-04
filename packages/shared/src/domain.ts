@@ -53,6 +53,15 @@ export interface Issuer {
   /** True for pseudo-tickers like `RO_MACRO`: subscribable, not tradeable. */
   isMacro: boolean;
   active: boolean;
+  /** ISO 6166 security identifier. Null for pseudo-tickers — they aren't real securities and have none. */
+  isin: string | null;
+  /**
+   * Colloquial forms an article might use instead of the legal name — "BT"
+   * or "banca clujeană" for Banca Transilvania, "Petrom" for OMV Petrom.
+   * What the alias-match entity resolver (T2.3) actually searches against;
+   * `name` alone misses most real-world references.
+   */
+  aliases: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -64,35 +73,27 @@ export interface TickerHit {
   link: TickerLink;
 }
 
-/** Output of a single classify call for one cluster/item. */
-export interface Classification {
-  /** Empty means irrelevant — drop the item. */
-  tickers: TickerHit[];
-  category: NewsCategory;
-  /** 0-10. `sector` links are capped lower than `direct` ones. */
-  impact: number;
-  /** Two sentences, in the market's locale. */
-  summary: string;
+export type Sentiment = 'positive' | 'neutral' | 'negative';
+
+/** The cluster-detail-screen half of a `ClusterAnalysis` (T4.1). */
+export interface ClusterAnalysisDetail {
+  /** 2-3 sentences. */
+  whatHappened: string;
+  /** 1-2 sentences, tied to the issuer. */
+  whyItMatters: string;
+  /** Optional: next catalyst, AGA date, filing due — the only one of the analysis fields allowed to be absent. */
+  whatToWatch: string | null;
 }
 
-/** @deprecated Use {@link Classification}. */
-export type NewsClassification = Classification;
-
 /**
- * A group of near-duplicate items covering the same story.
- *
- * Forward-declaration only: v1 dedups with pg_trgm on the title and classifies
- * one item at a time. Embedding-based clustering is deferred until pg_trgm
- * visibly fails, so nothing constructs a `Cluster` yet.
+ * Input to the `ClusterAnalyst` (T4.1): every item in the cluster (so the
+ * model can synthesize across sources, not just summarize one) plus the
+ * market's issuer list (for `affectedSymbols`, including sector-inferred
+ * exposure the alias-match entity resolver structurally can't produce).
  */
-export interface Cluster {
-  id: string;
-  /** The item whose title and body are sent to the classifier. */
-  representative: Item;
+export interface ClusterAnalysisInput {
   items: Item[];
-  /** Present only once an embedder is wired up. */
-  centroid?: number[];
-  firstSeenAt: Date;
+  issuers: Issuer[];
 }
 
 // ---------------------------------------------------------------------------
@@ -144,6 +145,9 @@ export interface AlertRule {
 // ---------------------------------------------------------------------------
 
 /** A source whose endpoint is known and ready to be seeded into `sources`. */
+/** T3.3's canonicalization ranking: an issuer's/regulator's own disclosure always outranks press coverage of it. */
+export type SourcePriority = 'official' | 'press';
+
 export interface DiscoveredSourceConfig {
   id: string;
   name: string;
@@ -155,6 +159,8 @@ export interface DiscoveredSourceConfig {
   region: 'RO' | 'EU';
   pollIntervalSeconds?: number;
   discovered: true;
+  /** Which of a cluster's items becomes its canonical headline when both are present — an issuer's own filing over a newspaper's writeup of it. */
+  priority: SourcePriority;
 }
 
 /**
@@ -281,14 +287,24 @@ export interface ClusterRecord {
   title: string;
   category: NewsCategory | null;
   impact: number | null;
+  /** The plan's `cardSummary` — same field, kept its original name from before T4.1 widened the rest of the analysis. */
   summary: string | null;
   lang: string | null;
+  sentiment: Sentiment | null;
+  /** ≤80 chars, the model's own wording — distinct from `title`, which is the representative item's original headline (T3.3). */
+  headline: string | null;
+  /** ≤120 chars — fits a push notification payload. */
+  pushSummary: string | null;
+  /** Null until classified; `whatToWatch` may still be null within it even once classified. */
+  detail: ClusterAnalysisDetail | null;
   status: ClusterStatus;
   dropReason: string | null;
   itemCount: number;
   firstSeenAt: Date;
   lastSeenAt: Date;
   classifiedAt: Date | null;
+  /** The current representative item's source priority — tracked directly so promotion (T3.3) is one atomic SQL statement, not a read-then-write. */
+  representativeSourcePriority: SourcePriority;
 }
 
 /** One `cluster_tags` row: a single issuer's exposure to one cluster. */
@@ -303,13 +319,23 @@ export interface ClusterTag {
   confidence: number | null;
 }
 
-/** The classifier's output, shaped for `ClusterRepository.recordClassification`. */
+/**
+ * The `ClusterAnalyst`'s (T4.1) full output for one cluster — classification
+ * and synthesis in a single call, shaped for `ClusterRepository.recordClassification`.
+ * Per the plan's design note, there is deliberately no separate summarizer
+ * stage: this is the entire cost model.
+ */
 export interface ClusterClassificationResult {
   category: NewsCategory;
   /** Cluster-level headline impact — the highest per-tag impact, by convention. */
   impact: number;
   summary: string;
   lang: string;
+  sentiment: Sentiment;
+  headline: string;
+  pushSummary: string;
+  detail: ClusterAnalysisDetail;
+  /** Empty means no issuer is genuinely implicated — the caller drops the cluster instead of persisting this. */
   tags: Array<Omit<ClusterTag, 'clusterId' | 'marketCode'>>;
 }
 
@@ -335,4 +361,37 @@ export interface Delivery {
   error: string | null;
   createdAt: Date;
   sentAt: Date | null;
+}
+
+// ---------------------------------------------------------------------------
+// Entity resolution
+// ---------------------------------------------------------------------------
+
+export interface EntityMatch {
+  symbol: string;
+  /** 0-1. Exact legal-name matches score highest; an inflected-suffix alias match scores lowest. */
+  confidence: number;
+  /** Whichever of the issuer's `name`/`aliases` actually matched — for logging and manual review, not just a bare "it matched something". */
+  matchedAlias: string;
+}
+
+export type ReviewReason = 'low_confidence' | 'too_many_matches';
+export type ReviewStatus = 'pending' | 'confirmed' | 'rejected';
+
+/**
+ * T2.4's review queue: a low-confidence or overly-broad entity resolution
+ * awaiting a human's confirm/reject, rather than being auto-tagged or
+ * silently dropped.
+ */
+export interface ReviewQueueEntry {
+  id: string;
+  itemId: string;
+  marketCode: MarketId;
+  candidates: EntityMatch[];
+  reason: ReviewReason;
+  status: ReviewStatus;
+  /** Which symbol(s) a reviewer confirmed as correct; null while pending, and for a rejection. */
+  confirmedSymbols: string[] | null;
+  reviewedAt: Date | null;
+  createdAt: Date;
 }

@@ -20,5 +20,16 @@ services:
       timeout: 5s
       retries: 10
 
+  # BullMQ's job queue backend (T1.6+).
+  redis:
+    image: redis:7-alpine
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   db_data:

@@ -13,6 +13,7 @@
     "format": "prettier --write app server packages",
     "format:check": "prettier --check app server packages",
     "typecheck": "pnpm --filter shared build && pnpm --filter server typecheck",
+    "test": "pnpm --filter shared test && pnpm --filter server test",
     "db:up": "docker compose up -d db",
     "db:down": "docker compose down"
   },

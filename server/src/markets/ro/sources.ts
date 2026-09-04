@@ -9,6 +9,10 @@ import type { SourceConfig } from '@bvb/shared';
  * T1.9/T1.10 (government/EU sources), not this task. Seeding deliberately
  * only picks up `discovered: true` entries, so a planned source can sit here
  * as documentation without risking a fetch against a URL nobody has verified.
+ *
+ * `priority` (T3.3): `bvb-reports` is the issuers' own regulatory filings —
+ * `official`. Every RSS feed here is a newspaper or news site reporting on
+ * events, not the primary source — `press`.
  */
 export const roSources: SourceConfig[] = [
   {
@@ -18,6 +22,7 @@ export const roSources: SourceConfig[] = [
     url: 'https://www.bursa.ro/titluri-bursa.xml',
     region: 'RO',
     discovered: true,
+    priority: 'press',
   },
   {
     id: 'bursa-capital',
@@ -26,6 +31,7 @@ export const roSources: SourceConfig[] = [
     url: 'https://www.bursa.ro/piata-capital-bursa.xml',
     region: 'RO',
     discovered: true,
+    priority: 'press',
   },
   {
     id: 'zf-burse',
@@ -34,6 +40,7 @@ export const roSources: SourceConfig[] = [
     url: 'https://www.zf.ro/rss/burse-fonduri-mutuale',
     region: 'RO',
     discovered: true,
+    priority: 'press',
   },
   {
     id: 'zf-companii',
@@ -42,6 +49,7 @@ export const roSources: SourceConfig[] = [
     url: 'https://www.zf.ro/rss/companii',
     region: 'RO',
     discovered: true,
+    priority: 'press',
   },
   {
     id: 'zf-banci',
@@ -50,6 +58,7 @@ export const roSources: SourceConfig[] = [
     url: 'https://www.zf.ro/rss/banci-si-asigurari',
     region: 'RO',
     discovered: true,
+    priority: 'press',
   },
   {
     id: 'profit',
@@ -58,6 +67,7 @@ export const roSources: SourceConfig[] = [
     url: 'https://www.profit.ro/rss',
     region: 'RO',
     discovered: true,
+    priority: 'press',
   },
   {
     id: 'economica',
@@ -66,6 +76,7 @@ export const roSources: SourceConfig[] = [
     url: 'https://www.economica.net/rss',
     region: 'RO',
     discovered: true,
+    priority: 'press',
   },
   {
     id: 'bvb-reports',
@@ -74,6 +85,7 @@ export const roSources: SourceConfig[] = [
     url: 'https://bvb.ro/FinancialInstruments/SelectedData/CurrentReports',
     region: 'RO',
     discovered: true,
+    priority: 'official',
     /**
      * JSON-encoded `BvbReportsSelectors` (see html-source-adapter.ts) — the
      * `sources` table has one `selector` text column, so a multi-field

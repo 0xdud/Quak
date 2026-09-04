@@ -1,5 +1,25 @@
-import { createLogger } from './adapters/logging';
+import Anthropic from '@anthropic-ai/sdk';
+import {
+  AnthropicAnalyst,
+  ConditionalFetcher,
+  HttpFetcher,
+  PostgresClusterRepository,
+  PostgresIssuerRepository,
+  PostgresItemRepository,
+  PostgresReviewQueueRepository,
+  RateLimitedFetcher,
+  RetryingFetcher,
+  RobotsAwareFetcher,
+  XenovaEmbedder,
+  createClassificationScheduler,
+  createLogger,
+  createRetentionScheduler,
+  createSourceScheduler,
+  pool,
+} from './adapters';
+import { AliasMatchResolver, ClassificationService, ClusteringService, EntityTaggingService } from './core';
 import { env } from './env';
+import { getMarket } from './markets';
 import express from 'express';
 
 const logger = createLogger();
@@ -9,6 +29,71 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', env: env.NODE_ENV });
 });
 
-app.listen(env.PORT, () => {
+const fetcher = new RetryingFetcher(
+  new RateLimitedFetcher(
+    new ConditionalFetcher(new RobotsAwareFetcher(new HttpFetcher(env.SCRAPER_USER_AGENT), env.SCRAPER_USER_AGENT, logger)),
+  ),
+  logger,
+);
+const itemRepository = new PostgresItemRepository(pool);
+const issuerRepository = new PostgresIssuerRepository(pool);
+const clusterRepository = new PostgresClusterRepository(pool);
+const reviewQueueRepository = new PostgresReviewQueueRepository(pool);
+
+const embedder = new XenovaEmbedder();
+const clusteringService = new ClusteringService(embedder, clusterRepository);
+const entityTaggingService = new EntityTaggingService(new AliasMatchResolver(), clusterRepository, reviewQueueRepository);
+
+const roMarket = getMarket('RO');
+
+const analyst = new AnthropicAnalyst(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }));
+const classificationService = new ClassificationService(analyst, clusterRepository, issuerRepository, roMarket, logger);
+
+const scheduler = createSourceScheduler(roMarket, env.FETCH_INTERVAL_MINUTES * 60_000, {
+  fetcher,
+  logger,
+  itemRepository,
+  issuerRepository,
+  clusteringService,
+  entityTaggingService,
+});
+
+const retentionScheduler = createRetentionScheduler({
+  itemRepository,
+  logger,
+  retentionHours: env.RETENTION_HOURS,
+});
+
+const classificationScheduler = createClassificationScheduler(env.CLASSIFICATION_INTERVAL_MINUTES * 60_000, {
+  classificationService,
+  logger,
+});
+
+const server = app.listen(env.PORT, () => {
   logger.info('server listening', { port: env.PORT, env: env.NODE_ENV });
 });
+
+scheduler.start().catch((error) => {
+  logger.error('failed to start source scheduler', { error: (error as Error).message });
+});
+
+retentionScheduler.start().catch((error) => {
+  logger.error('failed to start retention scheduler', { error: (error as Error).message });
+});
+
+classificationScheduler.start().catch((error) => {
+  logger.error('failed to start classification scheduler', { error: (error as Error).message });
+});
+
+async function shutdown(signal: string): Promise<void> {
+  logger.info('shutting down', { signal });
+  server.close();
+  await scheduler.stop();
+  await retentionScheduler.stop();
+  await classificationScheduler.stop();
+  await pool.end();
+  process.exit(0);
+}
+
+process.on('SIGINT', () => void shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));

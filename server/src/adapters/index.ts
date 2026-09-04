@@ -10,3 +10,6 @@ export * from './memory';
 export * from './logging';
 export * from './http';
 export * from './sources';
+export * from './scheduler';
+export * from './embedding';
+export * from './analysis';

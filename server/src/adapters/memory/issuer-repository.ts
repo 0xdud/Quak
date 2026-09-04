@@ -1,6 +1,17 @@
 import type { Issuer, MarketId } from '@bvb/shared';
 import type { IssuerRepository } from '../../core/ports';
 
+/**
+ * Mirrors the Postgres adapter's `immutable_unaccent(lower(...))` dedup key
+ * exactly — diacritic-fold and lowercase only, no punctuation stripping.
+ * Using `@bvb/shared`'s `normalizeText` here (which also strips punctuation)
+ * would make this fake silently accept "SNGN, Romgaz." as a duplicate of
+ * "SNGN Romgaz" while the real database appends it as a new alias.
+ */
+function foldDiacritics(value: string): string {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+}
+
 export class MemoryIssuerRepository implements IssuerRepository {
   private readonly bySymbol = new Map<string, Issuer>();
 
@@ -31,5 +42,13 @@ export class MemoryIssuerRepository implements IssuerRepository {
         (issuer) => issuer.market === marketCode && issuer.active && issuer.name.toLowerCase().includes(needle),
       )
       .slice(0, limit);
+  }
+
+  async addAlias(symbol: string, alias: string): Promise<void> {
+    const issuer = this.bySymbol.get(symbol);
+    if (!issuer) return;
+    const normalizedAlias = foldDiacritics(alias);
+    if (issuer.aliases.some((existing) => foldDiacritics(existing) === normalizedAlias)) return;
+    issuer.aliases = [...issuer.aliases, alias];
   }
 }

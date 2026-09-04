@@ -10,6 +10,8 @@ interface IssuerRow {
   state_controlled: boolean;
   is_macro: boolean;
   active: boolean;
+  isin: string | null;
+  aliases: string[];
 }
 
 function toIssuer(row: IssuerRow): Issuer {
@@ -21,10 +23,12 @@ function toIssuer(row: IssuerRow): Issuer {
     market: row.market_code,
     isMacro: row.is_macro,
     active: row.active,
+    isin: row.isin,
+    aliases: row.aliases,
   };
 }
 
-const SELECT_COLUMNS = 'symbol, market_code, name, sector, state_controlled, is_macro, active';
+const SELECT_COLUMNS = 'symbol, market_code, name, sector, state_controlled, is_macro, active, isin, aliases';
 
 export class PostgresIssuerRepository implements IssuerRepository {
   constructor(private readonly db: Pool) {}
@@ -60,5 +64,26 @@ export class PostgresIssuerRepository implements IssuerRepository {
       [marketCode, query, limit],
     );
     return rows.map(toIssuer);
+  }
+
+  /**
+   * Conditional append in one round trip, not read-then-write — avoids a
+   * race between two reviewers confirming the same phrasing at once.
+   * `immutable_unaccent(lower(...))` (the same normalization `name_norm`
+   * already uses) is what decides "already present", not JS's
+   * `normalizeText` — this method never leaves SQL, so there's no reason to
+   * cross into the other normalizer just to match it.
+   */
+  async addAlias(symbol: string, alias: string): Promise<void> {
+    await this.db.query(
+      `UPDATE issuers
+       SET aliases = aliases || $2::text
+       WHERE symbol = $1
+         AND NOT EXISTS (
+           SELECT 1 FROM unnest(aliases) AS existing
+           WHERE immutable_unaccent(lower(existing)) = immutable_unaccent(lower($2))
+         )`,
+      [symbol, alias],
+    );
   }
 }
