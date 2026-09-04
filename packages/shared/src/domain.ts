@@ -6,8 +6,17 @@
  * `server/src/core/ports.ts`.
  */
 
-export type NewsCategory =
-  'regulatory' | 'earnings' | 'macro' | 'fiscal' | 'energy' | 'banking' | 'competition' | 'other';
+/**
+ * T4.2: market-defined, not a fixed union. Each market's `MarketConfig.taxonomy`
+ * is the actual source of truth for which values are valid — validated at
+ * runtime against that list (see `AnthropicAnalyst`), not at compile time.
+ * A closed union here would mean a market wanting a category no other market
+ * has (e.g. RO's `AGA`) requires editing `@bvb/shared`, which every market
+ * and `core/` depend on — exactly the kind of change T9.1's "grep `core/`
+ * for Romanian strings" audit is meant to catch; a plugin-scoped taxonomy is
+ * the OCP-correct shape.
+ */
+export type NewsCategory = string;
 
 /** How an issuer got attached to an item: named outright, or inferred exposure. */
 export type TickerLink = 'direct' | 'sector';
@@ -216,11 +225,10 @@ export interface MarketConfig {
   /** Issuers to seed for this market; `db/seed.ts` upserts these alongside the macro pseudo-ticker. */
   issuerSeed: Issuer[];
   /**
-   * The categories this market classifies into. Currently a filtered view of
-   * the shared `NewsCategory` union rather than a free-form per-market list —
-   * `NewsCategory` would need to stop being a fixed union for a market to
-   * introduce a category no other market has. That's T4.2's call to make,
-   * once the classifier prompt actually needs it.
+   * The categories this market classifies into (T4.2) — the actual source of
+   * truth `AnthropicAnalyst` validates model output against and injects into
+   * the prompt. Changing a market's taxonomy is a `markets/<code>/taxonomy.ts`
+   * edit only; nothing in `core/` or the prompt template needs to change.
    */
   taxonomy: NewsCategory[];
   tradingCalendar: TradingCalendar;

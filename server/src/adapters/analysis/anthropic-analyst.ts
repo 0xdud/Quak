@@ -8,7 +8,6 @@ const MAX_OUTPUT_TOKENS = 1024;
 /** JSON parse/validation failures get one retry — a single bad token from the model shouldn't drop a whole cluster. */
 const MAX_ATTEMPTS = 2;
 
-const CATEGORIES = new Set<NewsCategory>(['regulatory', 'earnings', 'macro', 'fiscal', 'energy', 'banking', 'competition', 'other']);
 const SENTIMENTS = new Set<Sentiment>(['positive', 'neutral', 'negative']);
 const LINKS = new Set<TickerLink>(['direct', 'sector']);
 
@@ -66,7 +65,7 @@ export class AnthropicAnalyst implements ClusterAnalyst {
       });
       const text = response.content.map((block) => (block.type === 'text' ? block.text : '')).join('');
       try {
-        return toClassificationResult(parseAnalysis(text, input.issuers), market);
+        return toClassificationResult(parseAnalysis(text, input.issuers, market.taxonomy), market);
       } catch (error) {
         lastError = error;
       }
@@ -145,7 +144,7 @@ function buildUserPrompt(items: Item[]): string {
     .join('\n\n---\n\n');
 }
 
-function parseAnalysis(text: string, issuers: Issuer[]): RawAnalysis {
+function parseAnalysis(text: string, issuers: Issuer[], taxonomy: NewsCategory[]): RawAnalysis {
   const stripped = stripCodeFences(text.trim());
   let parsed: unknown;
   try {
@@ -153,7 +152,7 @@ function parseAnalysis(text: string, issuers: Issuer[]): RawAnalysis {
   } catch {
     throw new Error(`response was not valid JSON: ${stripped.slice(0, 200)}`);
   }
-  return validate(parsed, new Set(issuers.map((issuer) => issuer.symbol)));
+  return validate(parsed, new Set(issuers.map((issuer) => issuer.symbol)), new Set(taxonomy));
 }
 
 /** Models are asked for bare JSON but occasionally wrap it in a fenced block anyway — defensive, not a workaround for a known failure. */
@@ -162,11 +161,11 @@ function stripCodeFences(text: string): string {
   return match ? match[1] : text;
 }
 
-function validate(value: unknown, knownSymbols: Set<string>): RawAnalysis {
+function validate(value: unknown, knownSymbols: Set<string>, knownCategories: Set<NewsCategory>): RawAnalysis {
   if (typeof value !== 'object' || value === null) throw new Error('response was not a JSON object');
   const v = value as Record<string, unknown>;
 
-  if (!CATEGORIES.has(v.category as NewsCategory)) throw new Error(`invalid category: ${JSON.stringify(v.category)}`);
+  if (typeof v.category !== 'string' || !knownCategories.has(v.category)) throw new Error(`invalid category: ${JSON.stringify(v.category)}`);
   if (!SENTIMENTS.has(v.sentiment as Sentiment)) throw new Error(`invalid sentiment: ${JSON.stringify(v.sentiment)}`);
   if (typeof v.impact !== 'number' || v.impact < 0 || v.impact > 10) throw new Error(`invalid impact: ${JSON.stringify(v.impact)}`);
   if (typeof v.headline !== 'string' || !v.headline) throw new Error('missing headline');

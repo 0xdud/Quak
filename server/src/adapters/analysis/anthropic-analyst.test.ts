@@ -117,6 +117,24 @@ test('AnthropicAnalyst: caps sector-linked impact at market.sectorImpactCap, dir
   assert.equal(sector.impact, 6, 'a sector link is capped at sectorImpactCap regardless of what the model said');
 });
 
+test('AnthropicAnalyst: validates category against market.taxonomy, not a hardcoded list — a category no static union ever had is accepted', async () => {
+  const marketWithGranularTaxonomy: MarketConfig = { ...RO_MARKET, taxonomy: ['AGA', 'dividend', 'capital_increase'] };
+  const response = JSON.stringify({ ...JSON.parse(VALID_RESPONSE), category: 'AGA' });
+  const analyst = new AnthropicAnalyst(stubClient([response]));
+
+  const result = await analyst.analyze(input(), marketWithGranularTaxonomy);
+  assert.equal(result.category, 'AGA');
+  assert.equal(result.tags[0].category, 'AGA');
+});
+
+test('AnthropicAnalyst: rejects a category outside this market\'s taxonomy even if it looks plausible', async () => {
+  // 'energy' is valid for RO_MARKET (the default fixture) but not for this market's taxonomy.
+  const marketWithGranularTaxonomy: MarketConfig = { ...RO_MARKET, taxonomy: ['AGA', 'dividend'] };
+  const analyst = new AnthropicAnalyst(stubClient([VALID_RESPONSE, VALID_RESPONSE]));
+
+  await assert.rejects(() => analyst.analyze(input(), marketWithGranularTaxonomy), /failed validation/);
+});
+
 test('AnthropicAnalyst: an empty tickers array round-trips as an empty tags array (the drop signal)', async () => {
   const response = JSON.stringify({ ...JSON.parse(VALID_RESPONSE), tickers: [] });
   const analyst = new AnthropicAnalyst(stubClient([response]));
