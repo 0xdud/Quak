@@ -4,5 +4,7 @@ export { MemoryClusterRepository } from './cluster-repository';
 export { MemoryUserRepository } from './user-repository';
 export { MemoryDeliveryRepository } from './delivery-repository';
 export { MemoryReviewQueueRepository } from './review-queue-repository';
+export { MemoryUsageTracker } from './usage-tracker';
+export { MemoryClassificationCacheRepository } from './classification-cache-repository';
 export { MemoryLogger } from './logger';
 export type { LogEntry } from './logger';

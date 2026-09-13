@@ -97,6 +97,31 @@ export interface ClusterAnalyst {
   analyze(input: ClusterAnalysisInput, market: MarketConfig): Promise<ClusterClassificationResult>;
 }
 
+/**
+ * T4.3's cost guard: a running total of tokens spent on `ClusterAnalyst`
+ * calls, bucketed by day. `BudgetGuardedAnalyst` reads `todayUsage()` as a
+ * circuit breaker before every call; `AnthropicAnalyst` writes to it after
+ * every real API response, successful or not — a call that fails JSON
+ * validation still spent real tokens.
+ */
+export interface UsageTracker {
+  recordUsage(tokens: number): Promise<void>;
+  /** Today's cumulative token spend, in the caller's local sense of "today" — see the implementation for the exact boundary. */
+  todayUsage(): Promise<number>;
+}
+
+/**
+ * T4.3's response cache: keyed on a hash of a cluster's actual item content
+ * (see `hashClusterContent`), not the cluster id — identical content should
+ * never pay for a second model call, whether that's the same cluster
+ * retried after a downstream write failure, or a second cluster that
+ * happens to carry byte-identical text.
+ */
+export interface ClassificationCacheRepository {
+  get(contentHash: string): Promise<ClusterClassificationResult | null>;
+  set(contentHash: string, result: ClusterClassificationResult): Promise<void>;
+}
+
 export interface PushGateway {
   send(msgs: PushMessage[]): Promise<PushReceipt[]>;
 }

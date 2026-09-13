@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { APIConnectionError, APIError } from '@anthropic-ai/sdk';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { ClusterAnalysisInput, Issuer, Item, MarketConfig } from '@bvb/shared';
+import { PermanentError, TransientError } from '../../core/errors';
 import { AnthropicAnalyst, type AnthropicMessagesClient } from './anthropic-analyst';
 
 const RO_MARKET: MarketConfig = {
@@ -40,8 +42,8 @@ function input(overrides: Partial<ClusterAnalysisInput> = {}): ClusterAnalysisIn
   return { items: [item()], issuers: ISSUERS, ...overrides };
 }
 
-/** Fills every field `Anthropic.Message` requires with a placeholder — only `content` matters to `AnthropicAnalyst`. */
-function fakeMessage(text: string): Anthropic.Message {
+/** Fills every field `Anthropic.Message` requires with a placeholder — only `content`/`usage` matter to `AnthropicAnalyst`. */
+function fakeMessage(text: string, usage: { input_tokens: number; output_tokens: number } = { input_tokens: 100, output_tokens: 50 }): Anthropic.Message {
   return {
     id: 'msg_test',
     type: 'message',
@@ -52,11 +54,13 @@ function fakeMessage(text: string): Anthropic.Message {
     stop_sequence: null,
     stop_details: null,
     container: null,
-    usage: { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: null, cache_read_input_tokens: null, server_tool_use: null, service_tier: null, cache_creation: null },
+    usage: { ...usage, cache_creation_input_tokens: null, cache_read_input_tokens: null, server_tool_use: null, service_tier: null, cache_creation: null },
   } as unknown as Anthropic.Message;
 }
 
-function stubClient(responses: string[]): AnthropicMessagesClient & { calls: Anthropic.MessageCreateParamsNonStreaming[] } {
+type StubResponse = string | { throws: unknown };
+
+function stubClient(responses: StubResponse[]): AnthropicMessagesClient & { calls: Anthropic.MessageCreateParamsNonStreaming[] } {
   const calls: Anthropic.MessageCreateParamsNonStreaming[] = [];
   let i = 0;
   return {
@@ -64,9 +68,10 @@ function stubClient(responses: string[]): AnthropicMessagesClient & { calls: Ant
     messages: {
       async create(params) {
         calls.push(params);
-        const text = responses[Math.min(i, responses.length - 1)];
+        const response = responses[Math.min(i, responses.length - 1)];
         i++;
-        return fakeMessage(text);
+        if (typeof response === 'object' && 'throws' in response) throw response.throws;
+        return fakeMessage(response);
       },
     },
   };
@@ -188,4 +193,65 @@ test('AnthropicAnalyst: puts the issuer list in its own cached system block, tax
   assert.ok(system[0].text.includes('energy, regulatory, other'), 'instructions must include the market taxonomy');
   assert.equal(system[1].cache_control?.type, 'ephemeral');
   assert.ok(system[1].text.includes('SNG: Romgaz'), 'the cacheable block must carry the issuer list');
+});
+
+test('AnthropicAnalyst: records token usage after a successful call', async () => {
+  const recorded: number[] = [];
+  const usageTracker = { recordUsage: async (tokens: number) => void recorded.push(tokens) };
+  const client = { messages: { create: async () => fakeMessage(VALID_RESPONSE, { input_tokens: 1200, output_tokens: 300 }) } };
+  const analyst = new AnthropicAnalyst(client, usageTracker);
+
+  await analyst.analyze(input(), RO_MARKET);
+  assert.deepEqual(recorded, [1500]);
+});
+
+test('AnthropicAnalyst: records usage for every real call, including ones whose output later fails validation', async () => {
+  const recorded: number[] = [];
+  const usageTracker = { recordUsage: async (tokens: number) => void recorded.push(tokens) };
+  let call = 0;
+  const client = {
+    messages: {
+      create: async () => {
+        call++;
+        return call === 1 ? fakeMessage('not json', { input_tokens: 100, output_tokens: 10 }) : fakeMessage(VALID_RESPONSE, { input_tokens: 100, output_tokens: 40 });
+      },
+    },
+  };
+  const analyst = new AnthropicAnalyst(client, usageTracker);
+
+  await analyst.analyze(input(), RO_MARKET);
+  assert.deepEqual(recorded, [110, 140], 'both attempts spent real tokens, even though the first attempt\'s output was discarded');
+});
+
+test('AnthropicAnalyst: works without a usage tracker — it is optional, not required', async () => {
+  const analyst = new AnthropicAnalyst(stubClient([VALID_RESPONSE]));
+  const result = await analyst.analyze(input(), RO_MARKET);
+  assert.equal(result.category, 'energy');
+});
+
+test('AnthropicAnalyst: a 429 from the API is translated to TransientError', async () => {
+  const error = new APIError(429, {}, 'rate limited', undefined);
+  const analyst = new AnthropicAnalyst(stubClient([{ throws: error }]));
+
+  await assert.rejects(() => analyst.analyze(input(), RO_MARKET), TransientError);
+});
+
+test('AnthropicAnalyst: a 500 from the API is translated to TransientError', async () => {
+  const error = new APIError(500, {}, 'internal error', undefined);
+
+  await assert.rejects(() => new AnthropicAnalyst(stubClient([{ throws: error }])).analyze(input(), RO_MARKET), TransientError);
+});
+
+test('AnthropicAnalyst: a connection error (no status) is translated to TransientError', async () => {
+  const error = new APIConnectionError({ message: 'ECONNRESET' });
+
+  await assert.rejects(() => new AnthropicAnalyst(stubClient([{ throws: error }])).analyze(input(), RO_MARKET), TransientError);
+});
+
+test('AnthropicAnalyst: a 400 from the API is translated to PermanentError, not retried by AnthropicAnalyst itself', async () => {
+  const error = new APIError(400, {}, 'bad request', undefined);
+  const client = stubClient([{ throws: error }, VALID_RESPONSE]);
+
+  await assert.rejects(() => new AnthropicAnalyst(client).analyze(input(), RO_MARKET), PermanentError);
+  assert.equal(client.calls.length, 1, 'a permanent error must not consume the JSON-validation retry budget');
 });

@@ -1,13 +1,18 @@
 import Anthropic from '@anthropic-ai/sdk';
 import {
   AnthropicAnalyst,
+  BudgetGuardedAnalyst,
+  CachingAnalyst,
   ConditionalFetcher,
   HttpFetcher,
+  PostgresClassificationCacheRepository,
   PostgresClusterRepository,
   PostgresIssuerRepository,
   PostgresItemRepository,
   PostgresReviewQueueRepository,
+  PostgresUsageTracker,
   RateLimitedFetcher,
+  RetryingAnalyst,
   RetryingFetcher,
   RobotsAwareFetcher,
   XenovaEmbedder,
@@ -39,6 +44,8 @@ const itemRepository = new PostgresItemRepository(pool);
 const issuerRepository = new PostgresIssuerRepository(pool);
 const clusterRepository = new PostgresClusterRepository(pool);
 const reviewQueueRepository = new PostgresReviewQueueRepository(pool);
+const usageTracker = new PostgresUsageTracker(pool);
+const classificationCacheRepository = new PostgresClassificationCacheRepository(pool);
 
 const embedder = new XenovaEmbedder();
 const clusteringService = new ClusteringService(embedder, clusterRepository);
@@ -46,7 +53,18 @@ const entityTaggingService = new EntityTaggingService(new AliasMatchResolver(), 
 
 const roMarket = getMarket('RO');
 
-const analyst = new AnthropicAnalyst(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }));
+// Outermost to innermost: a cache hit skips budget/retry entirely; the
+// budget check happens before any retry attempt, so an exhausted budget
+// never burns retry time; retries only ever wrap the real API call.
+const analyst = new CachingAnalyst(
+  new BudgetGuardedAnalyst(
+    new RetryingAnalyst(new AnthropicAnalyst(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }), usageTracker), logger),
+    usageTracker,
+    env.DAILY_TOKEN_BUDGET,
+  ),
+  classificationCacheRepository,
+  logger,
+);
 const classificationService = new ClassificationService(analyst, clusterRepository, issuerRepository, roMarket, logger);
 
 const scheduler = createSourceScheduler(roMarket, env.FETCH_INTERVAL_MINUTES * 60_000, {

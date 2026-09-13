@@ -11,6 +11,14 @@ export const env = cleanEnv(process.env, {
   RETENTION_HOURS: num({ default: 48 }),
   /** How often the T4.1 classification sweep checks for settled `'new'` clusters. */
   CLASSIFICATION_INTERVAL_MINUTES: num({ default: 2 }),
+  /**
+   * T4.3's circuit breaker. 500k is a starting guess, not a measured figure:
+   * one Haiku call is roughly 1.5-3k tokens (cached issuer list + article
+   * text + structured output) for this scale of market, so this covers a
+   * few hundred classifications/day with headroom. Revisit once there's
+   * real usage data.
+   */
+  DAILY_TOKEN_BUDGET: num({ default: 500_000 }),
   /** No contact info by default — deliberately generic so a personal email never ends up in a header sent to third-party sites. */
   SCRAPER_USER_AGENT: str({ default: 'BvbNewsAlertsBot/0.1 (+personal project, low-volume RSS/news fetcher)' }),
   /** BullMQ's queue backend — see the `redis` service in docker-compose.yml. */

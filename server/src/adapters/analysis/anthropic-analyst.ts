@@ -1,6 +1,8 @@
+import { APIError } from '@anthropic-ai/sdk';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { ClusterAnalysisInput, ClusterClassificationResult, Issuer, Item, MarketConfig, NewsCategory, Sentiment, TickerLink } from '@bvb/shared';
-import type { ClusterAnalyst } from '../../core/ports';
+import { PermanentError, TransientError } from '../../core/errors';
+import type { ClusterAnalyst, UsageTracker } from '../../core/ports';
 
 /** Cheapest tier — T4.1 is explicit this runs once per cluster, never per article, and that's the whole cost model. */
 const MODEL = 'claude-haiku-4-5-20251001';
@@ -49,7 +51,11 @@ export interface AnthropicMessagesClient {
  * never push a sector-inferred story past the cap the market config sets.
  */
 export class AnthropicAnalyst implements ClusterAnalyst {
-  constructor(private readonly client: AnthropicMessagesClient) {}
+  constructor(
+    private readonly client: AnthropicMessagesClient,
+    /** Optional — a caller that doesn't care about cost tracking (e.g. a unit test) isn't forced to provide one. */
+    private readonly usageTracker?: Pick<UsageTracker, 'recordUsage'>,
+  ) {}
 
   async analyze(input: ClusterAnalysisInput, market: MarketConfig): Promise<ClusterClassificationResult> {
     const system = buildSystemPrompt(market, input.issuers);
@@ -57,12 +63,7 @@ export class AnthropicAnalyst implements ClusterAnalyst {
 
     let lastError: unknown;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      const response = await this.client.messages.create({
-        model: MODEL,
-        max_tokens: MAX_OUTPUT_TOKENS,
-        system,
-        messages: [{ role: 'user', content: user }],
-      });
+      const response = await this.callModel(system, user);
       const text = response.content.map((block) => (block.type === 'text' ? block.text : '')).join('');
       try {
         return toClassificationResult(parseAnalysis(text, input.issuers, market.taxonomy), market);
@@ -71,6 +72,36 @@ export class AnthropicAnalyst implements ClusterAnalyst {
       }
     }
     throw new Error(`AnthropicAnalyst: model output failed validation after ${MAX_ATTEMPTS} attempts: ${(lastError as Error).message}`);
+  }
+
+  /**
+   * Isolated from the validation-retry loop above on purpose: an API-call
+   * failure (network, rate limit, a bad key) is a different failure mode
+   * from a well-formed-but-invalid model response, and gets a different
+   * response — translated into the shared `TransientError`/`PermanentError`
+   * taxonomy so `RetryingAnalyst` (provider-agnostic) can decide whether to
+   * retry the *whole* `analyze()` call, rather than looping here too.
+   */
+  private async callModel(system: Anthropic.TextBlockParam[], user: string): Promise<Anthropic.Message> {
+    try {
+      const response = await this.client.messages.create({
+        model: MODEL,
+        max_tokens: MAX_OUTPUT_TOKENS,
+        system,
+        messages: [{ role: 'user', content: user }],
+      });
+      // Recorded even when the response later fails JSON validation — those
+      // tokens were spent regardless of what the retry loop does with them.
+      await this.usageTracker?.recordUsage(response.usage.input_tokens + response.usage.output_tokens);
+      return response;
+    } catch (error) {
+      if (error instanceof APIError) {
+        const transient = error.status === undefined || error.status === 429 || (typeof error.status === 'number' && error.status >= 500);
+        if (transient) throw new TransientError(`Anthropic API error (${error.status ?? 'connection'}): ${error.message}`, { cause: error });
+        throw new PermanentError(`Anthropic API error (${error.status}): ${error.message}`, { cause: error });
+      }
+      throw error;
+    }
   }
 }
 

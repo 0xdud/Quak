@@ -50,6 +50,22 @@ test('HtmlSourceAdapter: parses BVB current-reports rows, including data-search-
   assert.equal(ccItem.url, 'https://bvb.ro/info/Raportari/CC/CC_ro.pdf', 'the first (Romanian) attachment must win over the second (English) one');
 });
 
+test('HtmlSourceAdapter: a row with no symbol is kept, not dropped, when description/date/link are all present', async () => {
+  // Real shape, trimmed: a Fidelis state-bond notice — BVB genuinely has no per-instrument
+  // row for this, but the description/date/link are all real (bvb.ro, 2026-09-11).
+  const noSymbolFixture = `
+<table id="gvv"><tbody>
+<tr><td><a href="/FinancialInstruments/Details/FinancialInstrumentsDetails.aspx?s="><b></b></a></td><td>&nbsp;</td><td data-search="Notificare BT Capital Partners - rezultate emisiuni titluri de stat program Fidelis"><span>Notificare BT Capital Partners - rezultate emisiuni titluri de stat program Fidelis</span></td><td class="text-right">11.09.2026 18:14</td><td align="right">Altele</td><td align="right"> <a class="aLinks" title="x.pdf" target="_blank" href="/infocont/infocont26/x.pdf">1</a> </td></tr>
+</tbody></table>`;
+  const fetcher = new StubFetcher(() => ({ status: 200, body: noSymbolFixture, notModified: false }));
+  const adapter = new HtmlSourceAdapter('bvb-reports', 'https://bvb.ro/x', SELECTORS, fetcher, new MemoryLogger());
+
+  const [item] = await adapter.fetch();
+  assert.equal(item.title, 'Notificare BT Capital Partners - rezultate emisiuni titluri de stat program Fidelis', 'no "SYMBOL - " prefix when there is no symbol to attribute it to');
+  assert.equal(item.body, 'Altele');
+  assert.equal(item.url, 'https://bvb.ro/infocont/infocont26/x.pdf');
+});
+
 test('HtmlSourceAdapter: drops a row missing a required field and logs why', async () => {
   const brokenFixture = `
 <table id="gvv"><tbody>

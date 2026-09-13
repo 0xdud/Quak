@@ -40,6 +40,16 @@ export interface BvbReportsSelectors {
  * symbol is folded into the title as `"SYMBOL - description"`, which at
  * least means the classifier reads it as directly-named rather than having
  * to infer it.
+ *
+ * A blank symbol is not treated as missing data: BVB genuinely has no
+ * per-instrument row for some notices (Fidelis state-bond issuance results,
+ * a structured-product administrator's rollover/barrier update) — the
+ * description, date, and link are all still real. These are left for the
+ * classifier to judge relevance on its own text, the same way it already
+ * does for press items that name no ticker outright: a state-bond result is
+ * genuine `RO_MACRO` news, a routine turbo-certificate barrier update comes
+ * back `tickers: []` and gets dropped as noise. Neither case needs a
+ * heuristic here.
  */
 export class HtmlSourceAdapter extends BaseSourceAdapter {
   constructor(
@@ -65,8 +75,8 @@ export class HtmlSourceAdapter extends BaseSourceAdapter {
       const publishedAt = parseBvbDate($row.find(this.selectors.date).first().text());
       const link = $row.find(this.selectors.links).first().attr('href');
 
-      if (!symbol || !description || !publishedAt || !link) {
-        this.logger.warn('dropping BVB report row missing symbol, description, date, or a link', {
+      if (!description || !publishedAt || !link) {
+        this.logger.warn('dropping BVB report row missing description, date, or a link', {
           symbol,
           hasDescription: Boolean(description),
           hasDate: Boolean(publishedAt),
@@ -77,8 +87,8 @@ export class HtmlSourceAdapter extends BaseSourceAdapter {
 
       items.push({
         url: link,
-        title: `${symbol} - ${description}`,
-        body: docType ? `${company} (${docType})` : company,
+        title: symbol ? `${symbol} - ${description}` : description,
+        body: docType ? (company ? `${company} (${docType})` : docType) : company,
         publishedAt,
       });
     });

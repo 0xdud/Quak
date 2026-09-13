@@ -5,3 +5,5 @@ export { PostgresClusterRepository } from './cluster-repository';
 export { PostgresUserRepository } from './user-repository';
 export { PostgresDeliveryRepository } from './delivery-repository';
 export { PostgresReviewQueueRepository } from './review-queue-repository';
+export { PostgresUsageTracker } from './usage-tracker';
+export { PostgresClassificationCacheRepository } from './classification-cache-repository';

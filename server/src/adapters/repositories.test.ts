@@ -7,13 +7,15 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Issuer, Item, RawItem } from '@bvb/shared';
+import type { ClusterClassificationResult, Issuer, Item, RawItem } from '@bvb/shared';
 import {
+  MemoryClassificationCacheRepository,
   MemoryClusterRepository,
   MemoryDeliveryRepository,
   MemoryIssuerRepository,
   MemoryItemRepository,
   MemoryReviewQueueRepository,
+  MemoryUsageTracker,
   MemoryUserRepository,
 } from './memory';
 
@@ -337,4 +339,34 @@ test('MemoryReviewQueueRepository: enqueue, list pending, confirm/reject', async
 
   await repo.reject(second.id);
   assert.equal((await repo.listPending(10)).length, 0);
+});
+
+test('MemoryUsageTracker: accumulates tokens within a day', async () => {
+  const tracker = new MemoryUsageTracker();
+  assert.equal(await tracker.todayUsage(), 0);
+
+  await tracker.recordUsage(1500);
+  await tracker.recordUsage(300);
+  assert.equal(await tracker.todayUsage(), 1800);
+});
+
+const classification: ClusterClassificationResult = {
+  category: 'energy',
+  impact: 7,
+  summary: 'summary',
+  lang: 'ro',
+  sentiment: 'neutral',
+  headline: 'headline',
+  pushSummary: 'push',
+  detail: { whatHappened: 'x', whyItMatters: 'y', whatToWatch: null },
+  tags: [{ symbol: 'SNG', link: 'direct', impact: 7, category: 'energy', confidence: 0.9 }],
+};
+
+test('MemoryClassificationCacheRepository: a miss returns null, a set makes it a hit', async () => {
+  const cache = new MemoryClassificationCacheRepository();
+  assert.equal(await cache.get('some-hash'), null);
+
+  await cache.set('some-hash', classification);
+  assert.deepEqual(await cache.get('some-hash'), classification);
+  assert.equal(await cache.get('other-hash'), null, 'a different key must not hit');
 });
