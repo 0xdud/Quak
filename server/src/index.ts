@@ -105,6 +105,22 @@ classificationScheduler.start().catch((error) => {
 
 async function shutdown(signal: string): Promise<void> {
   logger.info('shutting down', { signal });
+
+  // Last-resort watchdog: each scheduler already bounds itself via
+  // `closeSchedulerGracefully` (2s each, ~6s worst case for all three), but
+  // this is the actual guarantee that the process exits regardless — a
+  // BullMQ worker's own force-close was observed to hang too in testing, so
+  // nothing below this line can be trusted to always resolve. 10s leaves
+  // margin over that ~6s worst case while staying under the ~10s grace
+  // period Docker/Kubernetes give a container before sending SIGKILL —
+  // past that point our own timeout is moot anyway. `unref()` so it never
+  // delays the normal-path `process.exit(0)` below.
+  const watchdog = setTimeout(() => {
+    logger.error('shutdown did not complete in time — forcing exit');
+    process.exit(1);
+  }, 10_000);
+  watchdog.unref();
+
   server.close();
   await scheduler.stop();
   await retentionScheduler.stop();

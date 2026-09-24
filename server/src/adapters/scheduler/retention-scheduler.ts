@@ -1,5 +1,6 @@
 import { Queue, Worker } from 'bullmq';
 import type { ItemRepository, Logger } from '../../core/ports';
+import { closeSchedulerGracefully } from './graceful-close';
 import { redisConnection } from './redis-connection';
 
 const QUEUE_NAME = 'retention-purge';
@@ -48,8 +49,7 @@ export function createRetentionScheduler(deps: RetentionSchedulerDeps): Retentio
     },
 
     async stop() {
-      await worker.close();
-      await queue.close();
+      await closeSchedulerGracefully(worker, queue, logger, 'retention-purge');
     },
   };
 }

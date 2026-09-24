@@ -1,5 +1,6 @@
 import { Queue, Worker } from 'bullmq';
 import type { ClassificationService, Logger } from '../../core';
+import { closeSchedulerGracefully } from './graceful-close';
 import { redisConnection } from './redis-connection';
 
 const QUEUE_NAME = 'classification-sweep';
@@ -48,8 +49,7 @@ export function createClassificationScheduler(intervalMs: number, deps: Classifi
     },
 
     async stop() {
-      await worker.close();
-      await queue.close();
+      await closeSchedulerGracefully(worker, queue, logger, 'classification-sweep');
     },
   };
 }

@@ -3,6 +3,7 @@ import type { DiscoveredSourceConfig, MarketConfig } from '@bvb/shared';
 import type { ClusteringService, EntityTaggingService } from '../../core';
 import type { Fetcher, IssuerRepository, ItemRepository, Logger } from '../../core/ports';
 import { createSourceAdapter } from '../sources/source-factory';
+import { closeSchedulerGracefully } from './graceful-close';
 import { redisConnection } from './redis-connection';
 
 const QUEUE_NAME = 'source-fetch';
@@ -171,8 +172,7 @@ export function createSourceScheduler(
     },
 
     async stop() {
-      await worker.close();
-      await queue.close();
+      await closeSchedulerGracefully(worker, queue, logger, 'source-fetch');
     },
   };
 }
